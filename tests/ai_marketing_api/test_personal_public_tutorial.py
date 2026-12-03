@@ -37,7 +37,8 @@ def candidate(body, *, invented_testimony=False):
             "title": "负责人如何选择审核稿件", "blocks": [*refs, *extra]} for platform in body["channels"]]}
 
 
-def install_model(monkeypatch, *, invented_testimony=False, documentation=False, personal_analysis=False):
+def install_model(monkeypatch, *, invented_testimony=False, documentation=False, personal_analysis=False,
+                  judgment="我更关心负责人怎样取舍候选稿。"):
     monkeypatch.setenv("HERMES_API_KEY", "operator-test-secret")
     calls = []
     async def model(system, body, fallback, *args, **kwargs):
@@ -58,7 +59,7 @@ def install_model(monkeypatch, *, invented_testimony=False, documentation=False,
                 assert "public tool tutorial" in body["publication_brief"]["thesis_contract"][0]
             result = candidate(body, invented_testimony=invented_testimony)
             if personal_analysis:
-                result["blocks"].append({"kind": "opinion", "text": "我更关心负责人怎样取舍候选稿。", "evidence_ids": []})
+                result["blocks"].append({"kind": "opinion", "text": judgment, "evidence_ids": []})
             if documentation:
                 result["master_title"] = "待审核稿件与接口字段"
                 for variant in result["platform_variants"]:
@@ -89,6 +90,27 @@ def test_personal_analysis_uses_public_facts_and_keeps_an_editorial_judgment(mon
         for key in ("critic", "generation_trace", "master_content")}, ensure_ascii=False)
     assert "我更关心" in result["master_content"]
     assert "我亲测" not in result["master_content"] + result["master_title"]
+
+
+@pytest.mark.parametrize("judgment, retained", [
+    ("我会先问一个问题：助手能否指出哪一页旧材料需要重新确认？", True),
+    ("我更愿意先让助手承担这种提醒和标注，再由人确认语境、表达和实际适用性。", True),
+    ("我现在更看重负责人怎样取舍候选稿。", True),
+    ("若提醒说不清依据，我会把它当作待验证的建议，而不会直接采纳。", True),
+    ("评估主动助手时，我会把问题放回旧材料：它提醒了什么，依据是什么，最后由谁确认。", True),
+    ("我会先问一个问题，因为我亲测过这个工具。", False),
+    ("我更愿意先让助手处理，因为我的客户已经证明了效果。", False),
+    ("我曾负责这些项目，知道审核效果。", False),
+    ("我现在更看重审核，因为我在这家公司工作。", False),
+])
+def test_personal_analysis_preserves_current_reasoning_without_invented_experience(monkeypatch, judgment, retained):
+    calls = install_model(monkeypatch, personal_analysis=True, judgment=judgment)
+    value = {**payload(), "genre": "personal_analysis"}
+    proposed = _request("POST", "/api/v1/operators/personal_ip/propose", json=value).json()
+    result = _request("POST", "/api/v1/operators/personal_ip/compose", json={**value,
+        "approved_proposal": proposed["proposal"], "claims": proposed["claims"]}).json()
+    draft, = [call["editorial_review"]["draft"] for call in calls if "editorial_review" in call]
+    assert (judgment in draft["master_content"]) is retained, result["critic"]
 
 
 @pytest.mark.parametrize("space", ["industry", "company_public"])

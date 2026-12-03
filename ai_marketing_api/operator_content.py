@@ -586,6 +586,13 @@ _SAFE_PERSONAL_JUDGMENT_RE = re.compile(
     re.IGNORECASE,
 )
 _PERSONAL_TESTIMONY_RE = re.compile(r"亲测|亲身|亲自|上手体验|我的客户|我一直|\bhands[- ]?on\b", re.IGNORECASE)
+_PERSONAL_ANALYSIS_REASONING_RE = re.compile(
+    r"我(?:现在|目前)(?:更|尤其|比较)(?:认为|觉得|判断|认同|看重|在意|倾向|相信|关注|关心|担心)|"
+    r"我(?:更)?(?:愿意|倾向于)(?:先|优先)?(?:让|选择|保留|考虑)|"
+    r"我(?:会)?(?:先|优先|更)?(?:问|追问|考虑|评估)|"
+    r"我会把[^我，,。！？!?；;：:\n]{1,48}(?:当作|视为)|"
+    r"我会把(?:问题|重点|注意力)(?:放回|放在|转向)|在我看来|对我(?:来说|而言)"
+)
 _HTML_RE = re.compile(r"<\s*/?\s*[a-z][^>]*>", re.IGNORECASE)
 _NUMBER_RE = re.compile(
     r"(?<![A-Za-z0-9])(?:"
@@ -1233,6 +1240,15 @@ def _industry_current_judgment(text: str) -> bool:
     return remainder != text and not _PERSONAL_ATTRIBUTION_RE.search(remainder)
 
 
+def _personal_analysis_current_judgment(text: str) -> bool:
+    """Retain current reasoning and preferences, never claims of experience."""
+    if _PERSONAL_TESTIMONY_RE.search(text) or _PERSONAL_EDITORIAL_ASSERTION_RE.search(text):
+        return False
+    remainder = _PERSONAL_ANALYSIS_REASONING_RE.sub("", text)
+    remainder = _SAFE_PERSONAL_JUDGMENT_RE.sub("", remainder)
+    return remainder != text and not _PERSONAL_ATTRIBUTION_RE.search(remainder)
+
+
 def _reporting_claim_ids(role, request, contexts):
     required = set()
     for context in reporting_context_records(role, request, contexts):
@@ -1743,7 +1759,7 @@ def _safe_master_title(
             personal_safe = False
         if role_value == OperatorRole.PERSONAL_IP.value and request.genre == PERSONAL_ANALYSIS_GENRE:
             personal_safe = not _PERSONAL_TESTIMONY_RE.search(value) and (
-                not _contains_personal_attribution(value) or _industry_current_judgment(value))
+                not _contains_personal_attribution(value) or _personal_analysis_current_judgment(value))
         # Preserve the existing title fence and its evaluation order. Reasons
         # are fixed codes; rejected text, entities and quantities never enter
         # diagnostics.
@@ -2121,7 +2137,7 @@ def _safe_candidate_blocks(
         if role is OperatorRole.PERSONAL_IP and CURRENT_GENRE.get() == PUBLIC_TUTORIAL_GENRE and PUBLIC_TUTORIAL_ATTRIBUTION_RE.search(text):
             return None, "first_person_forbidden"
         if role is OperatorRole.PERSONAL_IP and CURRENT_GENRE.get() == PERSONAL_ANALYSIS_GENRE and (
-            _PERSONAL_TESTIMONY_RE.search(text) or (_contains_personal_attribution(text) and not _industry_current_judgment(text))
+            _PERSONAL_TESTIMONY_RE.search(text) or (_contains_personal_attribution(text) and not _personal_analysis_current_judgment(text))
         ):
             return None, "first_person_forbidden"
         # A social hook may repeat a verified amount or date, but cannot invent
