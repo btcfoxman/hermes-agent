@@ -134,7 +134,8 @@ def _mark_preserved_analysis(output, request):
         if title != previous_title or actual != wanted:
             raise ValueError("self_review_preservation_invalid")
         for block in blocks:
-            if (getattr(block.origin, "value", block.origin) == "model_editorial"
+            if (request.genre == "industry_analysis"
+                    and getattr(block.origin, "value", block.origin) == "model_editorial"
                     and getattr(block.kind, "value", block.kind) in {"opinion", "transition"}):
                 block.analysis_pending = True
     output.pending_editorial_analysis = derive_pending(output, request.claims)

@@ -75,7 +75,7 @@ def _validated_self_review_source(value):
         if (type(value) is not dict or set(value) not in (keys, keys | {"target_surfaces"})
                 or type(value["package_id"]) is not str or not value["package_id"]
                 or type(value["package_version"]) is not int or value["package_version"] <= 0
-                or value["role_id"] != "industry"
+                or value["role_id"] not in {"industry", "personal_ip"}
                 or any(type(value[key]) is not str for key in ("master_title", "master_content"))):
             raise ValueError
         def block_rows(rows):
@@ -167,9 +167,13 @@ class OperatorComposeRequest(OperatorProposeRequest):
     def validate_self_review_source(cls, value, info):
         if value is None:
             return None
-        if info.data.get("genre") != "industry_analysis":
+        expected_role = {"industry_analysis": "industry", "personal_analysis": "personal_ip"}.get(info.data.get("genre"))
+        if expected_role is None:
             raise ValueError("self_review_source_genre_denied")
-        return _validated_self_review_source(value)
+        source = _validated_self_review_source(value)
+        if source["role_id"] != expected_role:
+            raise ValueError("self_review_source_role_denied")
+        return source
 
     @model_serializer(mode="wrap")
     def serialize_reporting_context(self, handler):
@@ -3871,9 +3875,10 @@ def content_request_payload(
     role = role_id if isinstance(role_id, OperatorRole) else OperatorRole(role_id)
     self_review_source = request.self_review_source
     if self_review_source is not None:
-        if role is not OperatorRole.INDUSTRY or request.genre != "industry_analysis":
+        if ((role.value, request.genre) not in {("industry", "industry_analysis"), ("personal_ip", "personal_analysis")}
+                or self_review_source.get("role_id") != role.value):
             raise ContextAuthorizationError("self_review_source_role_denied", "self_review_source",
-                "Prior self-review manuscripts are limited to industry analysis.")
+                "Prior self-review manuscripts must match the current analysis role.")
         try:
             _validated_self_review_source(self_review_source)
         except ValueError as exc:
