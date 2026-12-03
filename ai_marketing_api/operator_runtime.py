@@ -11,7 +11,7 @@ from typing import Any, Dict, List, Literal, Optional, Sequence, Set
 from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_serializer, model_validator
-from ai_marketing_api.operator_style import PUBLIC_TUTORIAL_ATTRIBUTION_RE, PUBLIC_TUTORIAL_GENRE, StyleReference, style_context
+from ai_marketing_api.operator_style import PERSONAL_ANALYSIS_GENRE, PUBLIC_TUTORIAL_ATTRIBUTION_RE, PUBLIC_TUTORIAL_GENRE, StyleReference, style_context
 from ai_marketing_api.operator_surface_selection import PreparationEvidenceSelection, public_source_key
 
 
@@ -945,6 +945,21 @@ def _personal_fallback(
 ) -> Dict[str, Any]:
     if request.genre == PUBLIC_TUTORIAL_GENRE:
         return _public_tutorial_fallback(request, contexts)
+    if request.genre == PERSONAL_ANALYSIS_GENRE:
+        sources = public_tutorial_contexts(contexts)
+        if not sources:
+            return {"status": OutputStatus.NEEDS_INPUT.value, "proposal": None, "claims": [],
+                "questions": [_model_dump(_question("这次解读依据哪条已核验的一手消息？", "个人解读需要可靠的公开事实。"))],
+                "risk_flags": [_model_dump(_risk("personal_analysis_public_evidence_required",
+                    "Personal analysis requires approved primary public reporting.", blocking=True))]}
+        claims = [_fact_claim(source) for source in sources[:4]]
+        return {"status": OutputStatus.PROPOSAL.value, "proposal": {
+            "title": _evidence_title(request, sources, role=OperatorRole.PERSONAL_IP),
+            "angle": "从作者口吻切入已核验的当前事件，说明它改变了哪项判断、可能付出什么代价，以及在什么条件下判断会改变。",
+            "audience_value": request.audience.strip() or "理解热点对读者实际判断的影响。",
+            "key_points": [claim.text for claim in claims], "suggested_formats": _formats(request),
+            "cta": None, "first_person": False}, "claims": [_model_dump(claim) for claim in claims],
+            "questions": [], "risk_flags": []}
     cards = [
         context
         for context in contexts
@@ -1067,7 +1082,7 @@ def _safe_model_proposal(
             # claim path, never through free-form model prose.
             return fallback
     if role is OperatorRole.PERSONAL_IP:
-        if genre == PUBLIC_TUTORIAL_GENRE:
+        if genre in {PUBLIC_TUTORIAL_GENRE, PERSONAL_ANALYSIS_GENRE}:
             return fallback if public_tutorial_contexts(contexts) else None
         cards = [context for context in contexts if _enum_value(context.space) == "personal_approved"]
         if not cards:

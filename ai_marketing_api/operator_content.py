@@ -13,7 +13,7 @@ from urllib.parse import urlparse
 from pydantic import Field, field_validator, model_serializer
 
 from ai_marketing_api.operator_editorial import EditorialInstruction, EditorialReview, EditorialReviewContext, GenerationTrace, OwnerRevision, PublicEditorialBrief, QualityScorecard, RuntimeBudget
-from ai_marketing_api.operator_style import CURRENT_GENRE, MASTER_ONLY, PUBLIC_TUTORIAL_ATTRIBUTION_RE, PUBLIC_TUTORIAL_GENRE, editorial_scope, style_context
+from ai_marketing_api.operator_style import CURRENT_GENRE, MASTER_ONLY, PERSONAL_ANALYSIS_GENRE, PUBLIC_TUTORIAL_ATTRIBUTION_RE, PUBLIC_TUTORIAL_GENRE, editorial_scope, style_context
 from ai_marketing_api.operator_grounding import ClaimBindingReview, _SEEDANCE_VERSION_RE, _SEEDANCE_VERSION_UNIT_RE
 from ai_marketing_api.operator_analysis import (
     AnalysisBindingReview, PendingEditorialAnalysis, DEFER_EDITORIAL_ANALYSIS,
@@ -580,11 +580,12 @@ _PERSONAL_EDITORIAL_ASSERTION_RE = re.compile(
 )
 _SAFE_PERSONAL_JUDGMENT_RE = re.compile(
     r"(?:"
-    r"我(?:现在|目前|一直|仍然|仍|更)?(?:认为|觉得|判断|认同|看重|在意|倾向|相信|关注|担心)|"
+    r"我(?:现在|目前|一直|仍然|仍|更)?(?:认为|觉得|判断|认同|看重|在意|倾向|相信|关注|关心|担心)|"
     r"我的(?:判断|观点|看法|态度|原则|建议)(?:是|为|：|:)?"
     r")",
     re.IGNORECASE,
 )
+_PERSONAL_TESTIMONY_RE = re.compile(r"亲测|亲身|亲自|上手体验|我的客户|我一直|\bhands[- ]?on\b", re.IGNORECASE)
 _HTML_RE = re.compile(r"<\s*/?\s*[a-z][^>]*>", re.IGNORECASE)
 _NUMBER_RE = re.compile(
     r"(?<![A-Za-z0-9])(?:"
@@ -1517,6 +1518,14 @@ def _personal_gate(
     contexts: Sequence[AuthorizedContext],
     request: Optional[OperatorComposeRequest] = None,
 ) -> tuple[bool, str]:
+    if request is not None and request.genre == PERSONAL_ANALYSIS_GENRE:
+        published_ids = {context.record_id for context in public_tutorial_contexts(contexts)}
+        facts = [block for block in blocks if _value(block.kind) == ContentBlockKind.FACT.value]
+        if (request.approved_proposal.first_person or any(_value(block.kind) in {"identity", "experience"} for block in blocks)
+                or any(not block.source_exact or not block.evidence_ids
+                       or not set(block.evidence_ids).issubset(published_ids) for block in facts) or not facts):
+            return False, "personal_analysis_public_evidence_required"
+        return True, "personal_analysis_public_evidence_present"
     if request is not None and request.genre == PUBLIC_TUTORIAL_GENRE:
         if request.approved_proposal.first_person or any(PUBLIC_TUTORIAL_ATTRIBUTION_RE.search(block.text) for block in blocks):
             return False, "public_tutorial_attribution_forbidden"
@@ -1732,6 +1741,9 @@ def _safe_master_title(
         )
         if role_value == OperatorRole.PERSONAL_IP.value and request.genre == PUBLIC_TUTORIAL_GENRE and PUBLIC_TUTORIAL_ATTRIBUTION_RE.search(value):
             personal_safe = False
+        if role_value == OperatorRole.PERSONAL_IP.value and request.genre == PERSONAL_ANALYSIS_GENRE:
+            personal_safe = not _PERSONAL_TESTIMONY_RE.search(value) and (
+                not _contains_personal_attribution(value) or _industry_current_judgment(value))
         # Preserve the existing title fence and its evaluation order. Reasons
         # are fixed codes; rejected text, entities and quantities never enter
         # diagnostics.
@@ -2107,6 +2119,10 @@ def _safe_candidate_blocks(
         if _HTML_RE.search(text) or _URL_RE.search(text):
             return None, "markup_or_url_forbidden"
         if role is OperatorRole.PERSONAL_IP and CURRENT_GENRE.get() == PUBLIC_TUTORIAL_GENRE and PUBLIC_TUTORIAL_ATTRIBUTION_RE.search(text):
+            return None, "first_person_forbidden"
+        if role is OperatorRole.PERSONAL_IP and CURRENT_GENRE.get() == PERSONAL_ANALYSIS_GENRE and (
+            _PERSONAL_TESTIMONY_RE.search(text) or (_contains_personal_attribution(text) and not _industry_current_judgment(text))
+        ):
             return None, "first_person_forbidden"
         # A social hook may repeat a verified amount or date, but cannot invent
         # or recombine a numeric token that is absent from approved evidence.
@@ -4122,7 +4138,7 @@ def content_request_payload(
             "key_points": public_key_points,
             "suggested_formats": list(request.channels),
             "cta": editorial_brief["cta"],
-            "first_person": role is OperatorRole.PERSONAL_IP and request.genre != PUBLIC_TUTORIAL_GENRE,
+            "first_person": role is OperatorRole.PERSONAL_IP and request.genre not in {PUBLIC_TUTORIAL_GENRE, PERSONAL_ANALYSIS_GENRE},
         },
         "approved_editorial_brief": editorial_brief,
         "public_editorial_brief": _dump(public_brief) if public_brief else None,
@@ -4519,6 +4535,9 @@ def content_request_payload(
                 "a request for a concrete hypothetical framework. Keep unknown implementation and outcomes unknown. "
                 "No fixed word count, scenario, paragraph count, forced CTA or quality score."
             )
+    if role is OperatorRole.PERSONAL_IP and request.genre == PERSONAL_ANALYSIS_GENRE:
+        payload["publication_brief"]["voice"] = "Use the author's reference style to work through a specific current event. A present-tense editorial judgment may use first person."
+        payload["publication_brief"]["role_thesis"] = "Use the public facts to explain a real mechanism, tradeoff or limit. Make the author's current reasoning clear without claiming a previously held position, a credential, an action, an experiment or personal experience."
     if role is OperatorRole.PERSONAL_IP and request.genre == PUBLIC_TUTORIAL_GENRE:
         rule = "Write a non-first-person public tool tutorial using only the exact authorized public facts. No approved owner card is required for those facts. Do not claim personal use, hands-on tests, customer results, identity, biography or owner-attributed opinions. A source image is not evidence of an experiment performed by the owner. Unknown steps or outputs require more evidence, never invention."
         payload["publication_brief"] = {"voice": "A clear public tutorial based on authorized documentation, without personal testimony.", "reader_outcome": "Understand documented steps and limitations without mistaking source material for the owner's own test."}

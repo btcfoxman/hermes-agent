@@ -1,6 +1,8 @@
 """Public tutorials are public facts, never implicit personal testimony."""
 from __future__ import annotations
 
+import json
+
 import pytest
 
 import ai_marketing_api.main as api
@@ -35,7 +37,7 @@ def candidate(body, *, invented_testimony=False):
             "title": "负责人如何选择审核稿件", "blocks": [*refs, *extra]} for platform in body["channels"]]}
 
 
-def install_model(monkeypatch, *, invented_testimony=False, documentation=False):
+def install_model(monkeypatch, *, invented_testimony=False, documentation=False, personal_analysis=False):
     monkeypatch.setenv("HERMES_API_KEY", "operator-test-secret")
     calls = []
     async def model(system, body, fallback, *args, **kwargs):
@@ -50,8 +52,13 @@ def install_model(monkeypatch, *, invented_testimony=False, documentation=False)
                     for surface in ["master", *[v["platform"] for v in draft["platform_variants"]]]]}}
         if "canonical_block_registry" in body:
             assert body["approved_proposal"]["first_person"] is False
-            assert "public tool tutorial" in body["publication_brief"]["thesis_contract"][0]
+            if personal_analysis:
+                assert "present-tense" in body["publication_brief"]["voice"]
+            else:
+                assert "public tool tutorial" in body["publication_brief"]["thesis_contract"][0]
             result = candidate(body, invented_testimony=invented_testimony)
+            if personal_analysis:
+                result["blocks"].append({"kind": "opinion", "text": "我更关心负责人怎样取舍候选稿。", "evidence_ids": []})
             if documentation:
                 result["master_title"] = "待审核稿件与接口字段"
                 for variant in result["platform_variants"]:
@@ -63,6 +70,22 @@ def install_model(monkeypatch, *, invented_testimony=False, documentation=False)
             "claims": [{"text": "我亲测得到了显著结果", "kind": "experience", "evidence_ids": ["public-source"]}]}
     monkeypatch.setattr(api, "_llm_json", model)
     return calls
+
+
+def test_personal_analysis_uses_public_facts_and_keeps_an_editorial_judgment(monkeypatch):
+    calls = install_model(monkeypatch, invented_testimony=True, personal_analysis=True)
+    value = {**payload(), "genre": "personal_analysis"}
+    proposed = _request("POST", "/api/v1/operators/personal_ip/propose", json=value).json()
+    assert proposed["status"] == "proposal" and proposed["proposal"]["first_person"] is False
+    assert [item["text"] for item in proposed["claims"]] == [FACT]
+    result = _request("POST", "/api/v1/operators/personal_ip/compose", json={**value,
+        "approved_proposal": proposed["proposal"], "claims": proposed["claims"]}).json()
+    draft, = [call["editorial_review"]["draft"] for call in calls if "editorial_review" in call]
+    assert "我亲测" not in str(draft), json.dumps(draft, ensure_ascii=False)
+    assert result["status"] == "content_ready", json.dumps({key: result.get(key)
+        for key in ("critic", "generation_trace", "master_content")}, ensure_ascii=False)
+    assert "我更关心" in result["master_content"]
+    assert "我亲测" not in result["master_content"] + result["master_title"]
 
 
 @pytest.mark.parametrize("space", ["industry", "company_public"])
