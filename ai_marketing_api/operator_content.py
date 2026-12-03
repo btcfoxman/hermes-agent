@@ -2765,6 +2765,14 @@ def _normalize_content_output(
     reporting_ids = _reporting_claim_ids(role, request, contexts)
     def required_for(surface, raw_blocks, title):
         ids = _surface_required_ids(fact_plan, surface, raw_blocks, title, canonical_blocks=approved_blocks)
+        if (ids is None and role is OperatorRole.PERSONAL_IP
+                and request.genre == PERSONAL_ANALYSIS_GENRE
+                and surface in {"wechat_moments", "weitoutiao"}):
+            # Public personal analysis keeps the reporting anchor, while its
+            # short variants select supporting facts from the complete pool.
+            # Requiring the whole long-form pool here crowds out the judgment.
+            ids = {block.claim_id for block in approved_blocks
+                   if block.required and block.claim_id} & {"claim-1"}
         return None if ids is None else ids | reporting_ids
     profile: OperatorProfile = registry.get(role)
     reference_blocks, reference_texts = _reference_only_guard(request, contexts)
@@ -4538,6 +4546,34 @@ def content_request_payload(
     if role is OperatorRole.PERSONAL_IP and request.genre == PERSONAL_ANALYSIS_GENRE:
         payload["publication_brief"]["voice"] = "Use the author's reference style to work through a specific current event. A present-tense editorial judgment may use first person."
         payload["publication_brief"]["role_thesis"] = "Use the public facts to explain a real mechanism, tradeoff or limit. Make the author's current reasoning clear without claiming a previously held position, a credential, an action, an experiment or personal experience."
+        short_rule = (
+            "For personal_analysis, master and wechat_mp retain every required canonical fact. "
+            "On wechat_moments and weitoutiao, claim-1 is the required reporting anchor; other "
+            "canonical facts are optional supporting evidence, not a display quota. Select an "
+            "additional exact block_ref only if the short argument needs that premise or condition. "
+            "Do not paraphrase factual claims, omit a material restriction, or invent personal experience. "
+            "Leave room for a specific present-tense judgment and its reason."
+        )
+        payload["personal_analysis_surface_rule"] = short_rule
+        payload["response_contract"]["safety"][2] = short_rule
+        payload["platform_editorial_briefs"]["wechat_moments"] = (
+            "Write only one or two sentences, at most 120 Chinese characters in total INCLUDING "
+            "the exact canonical fact text. Connect the reporting anchor to one personal judgment; "
+            "make it conversational and worth discussing. Do not list all the source facts."
+        )
+        payload["platform_editorial_briefs"]["weitoutiao"] = (
+            "Write a concise commentary, at most 350 Chinese characters including canonical facts. "
+            "Use the reporting anchor and only the supporting facts needed for one clear judgment "
+            "with a reason or limit. Do not reproduce the long article or list every source fact."
+        )
+        target = "master" if MASTER_ONLY.get() or not request.channels else request.channels[0] if len(request.channels) == 1 else None
+        for block in payload["canonical_block_registry"]:
+            required_surfaces = [surface for surface in ["master", *request.channels]
+                if block["required"] and (surface not in {"wechat_moments", "weitoutiao"}
+                    or block["claim_id"] == "claim-1")]
+            block["required_on_surfaces"] = required_surfaces
+            if target:
+                block["required"] = target in required_surfaces
     if role is OperatorRole.PERSONAL_IP and request.genre == PUBLIC_TUTORIAL_GENRE:
         rule = "Write a non-first-person public tool tutorial using only the exact authorized public facts. No approved owner card is required for those facts. Do not claim personal use, hands-on tests, customer results, identity, biography or owner-attributed opinions. A source image is not evidence of an experiment performed by the owner. Unknown steps or outputs require more evidence, never invention."
         payload["publication_brief"] = {"voice": "A clear public tutorial based on authorized documentation, without personal testimony.", "reader_outcome": "Understand documented steps and limitations without mistaking source material for the owner's own test."}
