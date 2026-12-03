@@ -208,6 +208,40 @@ class AcceptedPlatformTitle(StrictModel):
     title: str = Field(strict=True, min_length=1, max_length=300)
 
 
+def _personal_moments_budget(body, request, role, step, surface):
+    """Give the staged social writer the space left after immutable reporting.
+
+    This only strengthens generation instructions. It never truncates returned
+    prose, changes canonical evidence, or substitutes for the fresh reader.
+    """
+    if (getattr(role, "value", role) != "personal_ip" or request.genre != "personal_analysis"
+            or step != "adapt_platform" or surface != "wechat_moments"
+            or _preservation_source(request, surface) is not None):
+        return ""
+    required = [block for block in body["canonical_block_registry"] if block.get("required")]
+    if len(required) != 1 or required[0].get("claim_id") != "claim-1":
+        return ""  # Do not drop a mandatory disclosure to manufacture space.
+    anchor = required[0]
+    remaining = max(0, 120 - len(anchor["text"]) - 2)
+    body["stage_writer_contract"]["short_form_budget"] = {
+        "max_body_characters": 120, "max_body_sentences": 2,
+        "required_fact_ref": anchor["block_ref"],
+        "required_fact_characters": len(anchor["text"]),
+        "max_authored_characters": remaining,
+        "max_optional_fact_blocks": 0,
+        "rule": "Use the required reporting anchor and one authored sentence explaining one judgment and its reason. No extra fact, CTA, or question. If this cannot be grounded, do not invent the missing premise.",
+    }
+    return (
+        "\nFor this personal Moments adaptation, the complete body MUST contain at most two sentences "
+        "and 120 characters including the canonical fact and paragraph separators. Return exactly the "
+        "required claim-1 block_ref and one original opinion block. Do not add optional fact blocks, "
+        "a CTA, or an extra question. The opinion has at most " + str(remaining) +
+        " characters: explain one present judgment with its reason or condition, using only the "
+        "reporting anchor as its factual premise. Do not claim personal experience. A short post need "
+        "not reproduce the master argument. All grounding and title rules still apply."
+    )
+
+
 class EditorialStepRequest(StrictModel):
     compose: OperatorComposeRequest
     candidate: dict[str, Any] | None = None
@@ -390,7 +424,9 @@ async def run_editorial_step(registry, role, step: EditorialStep, payload: Edito
                     _stage_writer_contract(body, step, payload.surface,
                         accepted_platform_titles=[row.model_dump(mode="json") for row in accepted_titles],
                         title_diversification=getattr(role, "value", role) == "industry" and request.genre == "industry_analysis")
-                    candidate = await run.call(llm, registry.get(role).system_prompt + _WRITER_JSON_PROTOCOL, body, fallback, stage=stage)
+                    short_instruction = _personal_moments_budget(body, request, role, step, payload.surface)
+                    candidate = await run.call(llm, registry.get(role).system_prompt + _WRITER_JSON_PROTOCOL + short_instruction,
+                        body, fallback, stage=stage)
                     capture.writer(candidate)
                     if (len(run.attempts) != 1 or run.attempts[0].outcome != "returned" or candidate.get("_error")
                             or str(candidate.get("_model") or candidate.get("model") or "fallback").strip().lower()
