@@ -174,10 +174,22 @@ class IndustrySurfaceSelection(SelectionContract):
         return self
 
 
+class PreparationSourceBinding(SelectionContract):
+    source_uri: str = Field(min_length=1, max_length=2000, strict=True)
+    source_text_sha256: SHA256
+
+    @field_validator("source_uri")
+    @classmethod
+    def valid_source(cls, value):
+        public_source_key(value)
+        return value
+
+
 class PreparationEvidenceSelection(SelectionContract):
     schema_version: Literal["operator.preparation_evidence_selection.v1"]
     planner_selection_sha256: SHA256
     required_evidence_ids: list[RecordId] = Field(min_length=1, max_length=50)
+    source_bindings: dict[RecordId, PreparationSourceBinding] | None = Field(default=None, max_length=8)
 
     @field_validator("required_evidence_ids")
     @classmethod
@@ -185,6 +197,17 @@ class PreparationEvidenceSelection(SelectionContract):
         if len(set(values)) != len(values) or any(not identity.strip() for identity in values):
             raise ValueError("preparation_evidence_selection_invalid")
         return values
+
+    @model_validator(mode="after")
+    def exact_source_bindings(self):
+        if self.source_bindings is None:
+            return self
+        sources = {(public_source_key(value.source_uri), value.source_text_sha256)
+                   for value in self.source_bindings.values()}
+        if (set(self.source_bindings) != set(self.required_evidence_ids)
+                or len(sources) > 3 or len({uri for uri, _ in sources}) != len(sources)):
+            raise ValueError("preparation_evidence_source_bindings_invalid")
+        return self
 
 
 def validate_surface_selection(selection, *, catalog, channels):

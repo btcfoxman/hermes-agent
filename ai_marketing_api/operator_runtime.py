@@ -181,6 +181,8 @@ class OperatorProposeRequest(StrictModel):
             data.pop("reporting_context", None)
         if self.preparation_evidence_selection is None:
             data.pop("preparation_evidence_selection", None)
+        elif self.preparation_evidence_selection.source_bindings is None:
+            data["preparation_evidence_selection"].pop("source_bindings", None)
         return data
 
 
@@ -287,8 +289,8 @@ def preparation_evidence_records(role, request, contexts, *, action=None):
     """Keep whole selected facts; this input conveys no approval or new facts.
 
     Main checks current record versions and the frozen planner catalog before
-    this authenticated request.  This stateless edge checks the same-source
-    public facts and complete source bytes available in authorized_context.
+    this authenticated request. Verify each public fact against its complete
+    source bytes and, for multi-document proposals, its exact caller binding.
     """
     binding = request.preparation_evidence_selection
     if binding is None:
@@ -316,17 +318,23 @@ def preparation_evidence_records(role, request, contexts, *, action=None):
         try:
             source_key = public_source_key(context.source_uri or "") if context else None
             valid = valid and source_key == public_source_key(document.get("url") or "")
+            if valid and binding.source_bindings is not None:
+                source_binding = binding.source_bindings[identity]
+                valid = (source_key == public_source_key(source_binding.source_uri)
+                         and source_hash == source_binding.source_text_sha256)
             if valid and request.reporting_context is not None:
-                valid = (source_key == public_source_key(request.reporting_context.source_uri)
-                    and source_hash == request.reporting_context.source_text_sha256)
+                reporting_source = public_source_key(request.reporting_context.source_uri)
+                if binding.source_bindings is None or source_key == reporting_source:
+                    valid = (source_key == reporting_source
+                             and source_hash == request.reporting_context.source_text_sha256)
         except (ValueError, TypeError, AttributeError):
             valid = False
         if not valid:
             raise ContextAuthorizationError("preparation_evidence_fact_unavailable", identity,
-                "The selected evidence must be a complete approved same-source atomic public fact.")
+                "The selected evidence must be a complete approved atomic public fact from its bound source.")
         source_bindings.add((source_key, source_hash))
         records.append(context)
-    if len(source_bindings) != 1:
+    if binding.source_bindings is None and len(source_bindings) != 1:
         raise ContextAuthorizationError("preparation_evidence_source_changed", "preparation_evidence_selection",
             "Selected facts must bind the same original source document.")
     return records

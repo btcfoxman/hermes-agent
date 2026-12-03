@@ -173,6 +173,41 @@ def test_native_subset_retains_whole_case_beyond_old_cap_and_report_attribution(
     assert "fact-9" not in {identity for claim in legacy_fallback["claims"] for identity in claim["evidence_ids"]}
 
 
+def test_proposal_retains_exact_selected_facts_from_both_public_documents():
+    rows = proposal_records()
+    primary = rows[8]
+    supporting_uri = "https://source.example/specs"
+    supporting_text = "An authorized specification from a separate public document. " * 4
+    rows[1] = rows[1].model_copy(update={"source_uri": supporting_uri, "structured_data": {
+        "source_document": {"url": supporting_uri, "source_text": supporting_text,
+                            "source_text_hash": sha(supporting_text)}}})
+    legacy = proposal_request(rows).model_dump(mode="json")
+    binding = legacy["preparation_evidence_selection"]
+    assert "source_bindings" not in binding
+    binding["required_evidence_ids"].append("fact-2")
+    with pytest.raises(runtime.ContextAuthorizationError):
+        runtime.build_fallback("industry", runtime.OperatorAction.PROPOSE,
+                               runtime.OperatorProposeRequest.model_validate(legacy), rows)
+
+    binding["source_bindings"] = {
+        "fact-9": {"source_uri": URI,
+                   "source_text_sha256": primary.structured_data["source_document"]["source_text_hash"]},
+        "fact-2": {"source_uri": supporting_uri, "source_text_sha256": sha(supporting_text)},
+    }
+    request = runtime.OperatorProposeRequest.model_validate(legacy)
+    fallback = runtime.build_fallback("industry", runtime.OperatorAction.PROPOSE, request, rows)
+    fact_texts = {identity: claim["text"] for claim in fallback["claims"] for identity in claim["evidence_ids"]}
+    assert fact_texts["fact-2"] == rows[1].content
+    assert fact_texts["fact-9"] == primary.content
+    assert fact_texts["fact-10"] == rows[-1].content
+
+    changed = deepcopy(legacy)
+    changed["preparation_evidence_selection"]["source_bindings"]["fact-2"]["source_text_sha256"] = "0" * 64
+    with pytest.raises(runtime.ContextAuthorizationError, match="bound source"):
+        runtime.build_fallback("industry", runtime.OperatorAction.PROPOSE,
+                               runtime.OperatorProposeRequest.model_validate(changed), rows)
+
+
 @pytest.mark.parametrize("change", ["missing", "type", "document", "source", "tier", "private", "genre", "action"])
 def test_unavailable_selected_evidence_fails_before_model_writing(change):
     rows = proposal_records()
