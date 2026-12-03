@@ -93,6 +93,11 @@ def test_personal_analysis_uses_public_facts_and_keeps_an_editorial_judgment(mon
 
 
 @pytest.mark.parametrize("judgment, retained", [
+    ("我会先把会影响后续协作的改动留给人确认。", True),
+    ("我会按责任归属来判断，而不会直接采用建议。", True),
+    ("这次更新让我先想到的，是记录准备被改动时，谁承担最后的判断。", True),
+    ("我会编程，所以清楚这个工具的效果。", False),
+    ("我会把我测试过的工具当作审核入口。", False),
     ("我会先问一个问题：助手能否指出哪一页旧材料需要重新确认？", True),
     ("我更愿意先让助手承担这种提醒和标注，再由人确认语境、表达和实际适用性。", True),
     ("我现在更看重负责人怎样取舍候选稿。", True),

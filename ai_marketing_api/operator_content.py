@@ -587,6 +587,7 @@ _SAFE_PERSONAL_JUDGMENT_RE = re.compile(
 )
 _PERSONAL_TESTIMONY_RE = re.compile(r"亲测|亲身|亲自|上手体验|我的客户|我一直|\bhands[- ]?on\b", re.IGNORECASE)
 _PERSONAL_ANALYSIS_REASONING_RE = re.compile(
+    r"我会(?:先|优先|暂时|更|只|按|把|让)|我(?:先|最先|首先)?想到|"
     r"我(?:现在|目前)(?:更|尤其|比较)(?:认为|觉得|判断|认同|看重|在意|倾向|相信|关注|关心|担心)|"
     r"我(?:更)?(?:愿意|倾向于)(?:先|优先)?(?:让|选择|保留|考虑)|"
     r"我(?:会)?(?:先|优先|更)?(?:问|追问|考虑|评估)|"
@@ -4562,6 +4563,15 @@ def content_request_payload(
     if role is OperatorRole.PERSONAL_IP and request.genre == PERSONAL_ANALYSIS_GENRE:
         payload["publication_brief"]["voice"] = "Use the author's reference style to work through a specific current event. A present-tense editorial judgment may use first person."
         payload["publication_brief"]["role_thesis"] = "Use the public facts to explain a real mechanism, tradeoff or limit. Make the author's current reasoning clear without claiming a previously held position, a credential, an action, an experiment or personal experience."
+        payload["publication_brief"]["expression_contract"] = (
+            "Express present judgment, preference or a proposed evaluation choice, not an accomplished "
+            "personal action. Keep editorial reasoning qualitative: avoid numeric counts and quantified "
+            "result verbs in free commentary, including rhetorical 一条/一次/一项 or 增长/下降; quantities "
+            "belong to the exact canonical facts. Explain the mechanism and condition in ordinary words. "
+            "Do not place overlapping publication announcements next to each other: let each required "
+            "fact support its own relevant analytical point. For Moments use the reporting anchor plus "
+            "one authored sentence connecting a specific choice to its reason, within the total limit."
+        )
         short_rule = (
             "For personal_analysis, master and wechat_mp retain every required canonical fact. "
             "On wechat_moments and weitoutiao, claim-1 is the required reporting anchor; other "
