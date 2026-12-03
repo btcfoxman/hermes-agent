@@ -72,9 +72,12 @@ def install_model(monkeypatch, *, invented_testimony=False, documentation=False,
     return calls
 
 
-def test_personal_analysis_uses_public_facts_and_keeps_an_editorial_judgment(monkeypatch):
+@pytest.mark.parametrize("long_description", [False, True])
+def test_personal_analysis_uses_public_facts_and_keeps_an_editorial_judgment(monkeypatch, long_description):
     calls = install_model(monkeypatch, invented_testimony=True, personal_analysis=True)
     value = {**payload(), "genre": "personal_analysis"}
+    if long_description:
+        value["authorized_context"][0]["content"] += "适用条件见发布说明。" * 15
     proposed = _request("POST", "/api/v1/operators/personal_ip/propose", json=value).json()
     assert proposed["status"] == "proposal" and proposed["proposal"]["first_person"] is False
     assert [item["text"] for item in proposed["claims"]] == [FACT]

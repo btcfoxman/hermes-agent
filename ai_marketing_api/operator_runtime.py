@@ -952,7 +952,21 @@ def _personal_fallback(
                 "questions": [_model_dump(_question("这次解读依据哪条已核验的一手消息？", "个人解读需要可靠的公开事实。"))],
                 "risk_flags": [_model_dump(_risk("personal_analysis_public_evidence_required",
                     "Personal analysis requires approved primary public reporting.", blocking=True))]}
-        claims = [_fact_claim(source) for source in sources[:4]]
+        # The selected headline is also canonical evidence and makes the
+        # short-feed version feasible when an RSS description is very long.
+        claims = []
+        for source in sources[:4]:
+            excerpt = _context_text(source)
+            if len(excerpt) > 85:
+                first_sentence = re.split(r"(?<=[。！？!?])|(?<=\.)\s+|\n", excerpt, maxsplit=1)[0].strip()
+                excerpt = first_sentence if 0 < len(first_sentence) <= 85 else source.title.strip()
+            if excerpt and len(excerpt) <= 85:
+                claims.append(_fact_claim(source, text=excerpt))
+        if not claims:
+            return {"status": OutputStatus.NEEDS_INPUT.value, "proposal": None, "claims": [],
+                "questions": [_model_dump(_question("这条报道中哪一句最能交代事件？", "短平台稿需要一句可直接核对的事实。"))],
+                "risk_flags": [_model_dump(_risk("personal_analysis_short_fact_required",
+                    "A short canonical headline or sentence is required for the feed variants.", blocking=True))]}
         return {"status": OutputStatus.PROPOSAL.value, "proposal": {
             "title": _evidence_title(request, sources, role=OperatorRole.PERSONAL_IP),
             "angle": "从作者口吻切入已核验的当前事件，说明它改变了哪项判断、可能付出什么代价，以及在什么条件下判断会改变。",
